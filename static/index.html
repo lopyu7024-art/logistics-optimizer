@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>物流路徑優化系統</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { display: flex; height: 100vh; font-family: Arial, "Microsoft JhengHei", sans-serif; }
+
+    #sidebar {
+      width: 320px;
+      background: #0A1628;
+      color: white;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    #sidebar h2 { font-size: 17px; color: #00B4D8; }
+    .section-title { font-size: 12px; color: #8A9BB0; letter-spacing: 1px; }
+
+    select {
+      width: 100%; padding: 9px; border-radius: 8px;
+      background: #112240; color: white; border: 1px solid #3A4A5C; font-size: 14px;
+    }
+
+    #stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .stat { background: #112240; border-radius: 8px; padding: 10px; }
+    .stat .label { font-size: 11px; color: #8A9BB0; }
+    .stat .value { font-size: 17px; font-weight: bold; margin-top: 4px; color: #D0E8F4; }
+    .stat.highlight .value { color: #2ECC71; }
+
+    #order-list {
+      min-height: 120px; max-height: 200px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .order-item {
+      background: #112240; border-radius: 8px; padding: 8px 12px;
+      font-size: 13px; color: #D0E8F4;
+      display: flex; align-items: center; gap: 10px; cursor: pointer;
+    }
+    .order-item .num {
+      min-width: 24px; height: 24px; border-radius: 50%;
+      background: #3A4A5C; color: white; font-size: 12px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .order-item.routed .num { background: #00B4D8; color: #0A1628; font-weight: bold; }
+    .order-item small { display: block; font-size: 11px; color: #8A9BB0; margin-top: 2px; }
+    .order-item .del {
+      margin-left: auto; background: none; border: none;
+      color: #8A9BB0; font-size: 16px; cursor: pointer;
+    }
+    .order-item .del:hover { color: #FF6B35; }
+
+    .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #D0E8F4; cursor: pointer; }
+
+    button.btn { border: none; border-radius: 8px; padding: 11px; font-size: 14px; cursor: pointer; }
+    #btn-optimize { background: #00B4D8; color: #0A1628; font-weight: bold; font-size: 15px; }
+    #btn-optimize:hover { background: #0096B7; }
+    #btn-compare { background: #FF6B35; color: white; font-weight: bold; }
+    #btn-compare:hover { background: #e55a28; }
+    #btn-reset { background: transparent; color: #8A9BB0; border: 1px solid #3A4A5C; }
+    #btn-reset:hover { color: white; border-color: white; }
+
+    #compare-box { display: none; }
+    #compare-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    #compare-table th {
+      text-align: left; color: #8A9BB0; font-weight: normal;
+      padding: 6px 4px; border-bottom: 1px solid #3A4A5C;
+    }
+    #compare-table td { padding: 7px 4px; border-bottom: 1px solid #112240; color: #D0E8F4; }
+    #compare-table tr.best td { color: #2ECC71; font-weight: bold; }
+    #compare-table td.skip { color: #8A9BB0; }
+    #compare-note { font-size: 11px; color: #8A9BB0; margin-top: 6px; }
+
+    #status { font-size: 12px; color: #8A9BB0; display: flex; align-items: center; gap: 6px; }
+    #status-dot { width: 8px; height: 8px; border-radius: 50%; background: #8A9BB0; }
+    #status-dot.online  { background: #2ECC71; }
+    #status-dot.offline { background: #FF6B35; }
+
+    #history-box { display: none; }
+    #history-list { display: flex; flex-direction: column; gap: 4px; }
+    .hist-item { font-size: 11px; color: #D0E8F4; background: #112240; border-radius: 6px; padding: 6px 8px; }
+    .hist-item small { color: #8A9BB0; }
+
+    #map-wrap { flex: 1; position: relative; }
+    #map { width: 100%; height: 100%; background: #dfe6ea; }
+
+    #error-banner {
+      display: none; position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      z-index: 1000; background: #FF6B35; color: white;
+      padding: 8px 16px; border-radius: 8px; font-size: 13px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.3);
+    }
+
+    .num-marker div {
+      width: 30px; height: 30px; border-radius: 50%;
+      background: #3A4A5C; color: white; border: 3px solid white;
+      box-shadow: 0 2px 6px rgba(0,0,0,.4);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: bold; font-size: 13px;
+    }
+    .num-marker.routed div { background: #00B4D8; color: #0A1628; }
+    .num-marker.first div  { background: #2ECC71; color: #0A1628; }
+    .num-marker.last div   { background: #FF6B35; color: white; }
+  </style>
+</head>
+<body>
+
+  <div id="sidebar">
+    <h2>🚚 物流路徑優化系統</h2>
+    <div id="status"><span id="status-dot"></span><span id="status-text">檢查雲端後端中…</span></div>
+
+    <div class="section-title">演算法</div>
+    <select id="algo-select">
+      <option value="greedy">貪婪演算法 O(n²)</option>
+      <option value="two_opt">貪婪 + 2-opt 改良</option>
+      <option value="brute_force">暴力窮舉 O(n!)（≤ 9 點）</option>
+    </select>
+
+    <div id="stats">
+      <div class="stat"><div class="label">訂單數</div><div class="value" id="stat-count">0</div></div>
+      <div class="stat"><div class="label">計算時間 (ms)</div><div class="value" id="stat-time">-</div></div>
+      <div class="stat"><div class="label">優化前 → 後 (km)</div><div class="value" id="stat-dist">-</div></div>
+      <div class="stat highlight"><div class="label">節省</div><div class="value" id="stat-saved">-</div></div>
+    </div>
+
+    <div class="section-title">配送順序</div>
+    <div id="order-list"></div>
+
+    <label class="toggle"><input type="checkbox" id="chk-add" autocomplete="off"> 點擊地圖新增訂單</label>
+
+    <button class="btn" id="btn-optimize">開始優化路徑</button>
+    <button class="btn" id="btn-compare">比較所有演算法</button>
+
+    <div id="compare-box">
+      <div class="section-title" style="margin-bottom:6px;">演算法比較</div>
+      <table id="compare-table">
+        <thead><tr><th>演算法</th><th>距離 (km)</th><th>時間 (ms)</th></tr></thead>
+        <tbody id="compare-body"></tbody>
+      </table>
+      <div id="compare-note"></div>
+    </div>
+
+    <div id="history-box">
+      <div class="section-title" style="margin-bottom:6px;">雲端執行紀錄（最近 8 筆）</div>
+      <div id="history-list"></div>
+    </div>
+
+    <button class="btn" id="btn-reset">重置</button>
+  </div>
+
+  <div id="map-wrap">
+    <div id="map"></div>
+    <div id="error-banner"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const BRUTE_FORCE_LIMIT = 9;
+
+    const DEFAULT_ORDERS = [
+      { id: 1, name: '訂單 #1', lat: 25.0478, lng: 121.5170 },
+      { id: 2, name: '訂單 #2', lat: 25.0330, lng: 121.5654 },
+      { id: 3, name: '訂單 #3', lat: 25.0408, lng: 121.5677 },
+      { id: 4, name: '訂單 #4', lat: 25.0273, lng: 121.5330 },
+      { id: 5, name: '訂單 #5', lat: 25.0561, lng: 121.5436 },
+    ];
+
+    function showError(msg) {
+      const b = document.getElementById('error-banner');
+      b.textContent = msg;
+      b.style.display = 'block';
+      setTimeout(() => { b.style.display = 'none'; }, 4000);
+    }
+
+    if (typeof L === 'undefined') {
+      document.getElementById('map-wrap').innerHTML =
+        '<div style="padding:40px;color:#c0392b;font-size:16px;">Leaflet 載入失敗，請檢查網路連線後重新整理。</div>';
+      throw new Error('Leaflet not loaded');
+    }
+
+    // ===== 地圖（Esri 街道圖）=====
+    const map = L.map('map').setView([25.0430, 121.5400], 13);
+
+    const esriLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: 'Tiles © Esri' }
+    ).addTo(map);
+
+    let tileErrors = 0;
+    esriLayer.on('tileerror', () => {
+      tileErrors++;
+      if (tileErrors === 4) showError('地圖圖磚載入失敗，請檢查網路連線');
+    });
+
+    // ===== 狀態 =====
+    let orders = [];
+    let markers = [];
+    let routeLine = null;
+    let routed = false;
+    let nextId = 100;
+
+    // ===== 演算法 =====
+    function haversine(a, b) {
+      const R = 6371, rad = d => d * Math.PI / 180;
+      const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+      const h = Math.sin(dLat / 2) ** 2 +
+                Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    function totalDistance(list) {
+      let sum = 0;
+      for (let i = 0; i < list.length - 1; i++) sum += haversine(list[i], list[i + 1]);
+      return sum;
+    }
+
+    // 貪婪（最近鄰居）：每次選離目前位置最近的下一站，O(n^2)
+    function greedyRoute(list) {
+      const remaining = [...list];
+      const route = [remaining.shift()];
+      while (remaining.length) {
+        const cur = route[route.length - 1];
+        let bestIdx = 0, bestDist = Infinity;
+        remaining.forEach((o, i) => {
+          const d = haversine(cur, o);
+          if (d < bestDist) { bestDist = d; bestIdx = i; }
+        });
+        route.push(remaining.splice(bestIdx, 1)[0]);
+      }
+      return route;
+    }
+
+    // 貪婪 + 2-opt：先用貪婪得到初始路徑，再反覆反轉路段直到無法改善
+    function twoOptRoute(list) {
+      let route = greedyRoute(list);
+      let bestDist = totalDistance(route);
+      let improved = true;
+      while (improved) {
+        improved = false;
+        for (let i = 1; i < route.length - 1; i++) {
+          for (let j = i + 1; j < route.length; j++) {
+            const candidate = [
+              ...route.slice(0, i),
+              ...route.slice(i, j + 1).reverse(),
+              ...route.slice(j + 1)
+            ];
+            const d = totalDistance(candidate);
+            if (d < bestDist - 1e-9) {
+              route = candidate;
+              bestDist = d;
+              improved = true;
+            }
+          }
+        }
+      }
+      return route;
+    }
+
+    // 暴力窮舉：固定第一個點，嘗試其餘所有排列，O(n!)
+    function bruteForceRoute(list) {
+      const first = list[0];
+      const rest = list.slice(1);
+      let bestRoute = null;
+      let bestDist = Infinity;
+
+      function permute(arr, k) {
+        if (k === arr.length) {
+          const candidate = [first, ...arr];
+          const d = totalDistance(candidate);
+          if (d < bestDist) { bestDist = d; bestRoute = candidate; }
+          return;
+        }
+        for (let i = k; i < arr.length; i++) {
+          [arr[k], arr[i]] = [arr[i], arr[k]];
+          permute(arr, k + 1);
+          [arr[k], arr[i]] = [arr[i], arr[k]];
+        }
+      }
+      permute([...rest], 0);
+      return bestRoute;
+    }
+
+    const ALGORITHMS = {
+      greedy:      { label: '貪婪演算法',   fn: greedyRoute },
+      two_opt:     { label: '貪婪 + 2-opt', fn: twoOptRoute },
+      brute_force: { label: '暴力窮舉',     fn: bruteForceRoute },
+    };
+
+    function runAlgorithm(key, list) {
+      const t0 = performance.now();
+      const route = ALGORITHMS[key].fn(list);
+      const timeMs = performance.now() - t0;
+      return { key, label: ALGORITHMS[key].label, route, distance: totalDistance(route), timeMs };
+    }
+
+    // ===== 畫面 =====
+    function renderStats(before, after, timeMs) {
+      document.getElementById('stat-count').textContent = orders.length;
+      document.getElementById('stat-time').textContent = timeMs != null ? timeMs.toFixed(3) : '-';
+      document.getElementById('stat-dist').textContent =
+        (before != null && after != null) ? `${before.toFixed(2)} → ${after.toFixed(2)}` : '-';
+      const saved = (before && after != null) ? ((before - after) / before * 100) : null;
+      document.getElementById('stat-saved').textContent =
+        saved != null ? Math.max(saved, 0).toFixed(1) + '%' : '-';
+    }
+
+    function renderList() {
+      const list = document.getElementById('order-list');
+      list.innerHTML = '';
+      orders.forEach((o, i) => {
+        const div = document.createElement('div');
+        div.className = 'order-item' + (routed ? ' routed' : '');
+        div.innerHTML = `
+          <div class="num">${i + 1}</div>
+          <div>${o.name}<small>${o.lat.toFixed(4)}, ${o.lng.toFixed(4)}</small></div>
+          <button class="del" title="刪除">✕</button>`;
+        div.querySelector('.del').addEventListener('click', e => {
+          e.stopPropagation();
+          removeOrder(o.id);
+        });
+        div.addEventListener('click', () => {
+          map.panTo([o.lat, o.lng]);
+          if (markers[i]) markers[i].openPopup();
+        });
+        list.appendChild(div);
+      });
+    }
+
+    function renderMarkers() {
+      markers.forEach(m => map.removeLayer(m));
+      markers = [];
+      orders.forEach((o, i) => {
+        let cls = 'num-marker';
+        if (routed) {
+          cls += ' routed';
+          if (i === 0) cls += ' first';
+          if (i === orders.length - 1) cls += ' last';
+        }
+        const icon = L.divIcon({
+          className: cls,
+          html: `<div>${i + 1}</div>`,
+          iconSize: [30, 30],
+          iconAnchor: [15, 15]
+        });
+        const marker = L.marker([o.lat, o.lng], { icon }).addTo(map);
+        const popup = document.createElement('div');
+        popup.innerHTML = `<b>${o.name}</b><br>第 ${i + 1} 站<br>`;
+        const btn = document.createElement('button');
+        btn.textContent = '刪除此點';
+        btn.style.cssText = 'margin-top:6px;padding:4px 10px;background:#FF6B35;color:white;border:none;border-radius:4px;cursor:pointer;';
+        btn.addEventListener('click', () => removeOrder(o.id));
+        popup.appendChild(btn);
+        marker.bindPopup(popup);
+        markers.push(marker);
+      });
+    }
+
+    function renderRoute() {
+      if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+      if (!routed || orders.length < 2) return;
+      routeLine = L.polyline(orders.map(o => [o.lat, o.lng]), {
+        color: '#00B4D8', weight: 4, dashArray: '8,6'
+      }).addTo(map);
+    }
+
+    function fitAll() {
+      if (orders.length) {
+        map.fitBounds(L.latLngBounds(orders.map(o => [o.lat, o.lng])), { padding: [60, 60] });
+      }
+    }
+
+    function refresh(before = null, after = null, timeMs = null) {
+      renderList();
+      renderMarkers();
+      renderRoute();
+      renderStats(before, after, timeMs);
+    }
+
+    function hideCompare() {
+      document.getElementById('compare-box').style.display = 'none';
+    }
+
+    // ===== 與雲端後端溝通（失敗時自動退回本地計算）=====
+    let cloudOnline = false;
+
+    function setMode(online) {
+      cloudOnline = online;
+      document.getElementById('status-dot').className = online ? 'online' : 'offline';
+      document.getElementById('status-text').textContent =
+        online ? '雲端後端已連線（資料庫記錄中）' : '本地模式（後端未連線，演算法在瀏覽器內執行）';
+      if (!online) document.getElementById('history-box').style.display = 'none';
+    }
+
+    async function callApi(path, body) {
+      try {
+        const res = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          if (err.error) showError(err.error);
+          return null;
+        }
+        return await res.json();
+      } catch (err) {
+        return null;
+      }
+    }
+
+    async function loadHistory() {
+      if (!cloudOnline) return;
+      try {
+        const res = await fetch('/api/runs?limit=8');
+        if (!res.ok) return;
+        const runs = await res.json();
+        const box = document.getElementById('history-list');
+        box.innerHTML = '';
+        runs.forEach(r => {
+          const div = document.createElement('div');
+          div.className = 'hist-item';
+          const name = (ALGORITHMS[r.algorithm] || { label: r.algorithm }).label;
+          div.innerHTML = `${name}｜${r.n_points} 點｜${r.distance_km.toFixed(2)} km｜${r.time_ms.toFixed(3)} ms<br><small>${r.created_at} UTC</small>`;
+          box.appendChild(div);
+        });
+        document.getElementById('history-box').style.display = runs.length ? 'block' : 'none';
+      } catch (err) { /* 忽略 */ }
+    }
+
+    // ===== 操作 =====
+    function removeOrder(id) {
+      orders = orders.filter(o => o.id !== id);
+      routed = false;
+      map.closePopup();
+      hideCompare();
+      refresh();
+    }
+
+    async function loadOrders() {
+      let loaded = null;
+      try {
+        const res = await fetch('/api/orders');
+        if (res.ok) loaded = await res.json();
+      } catch (err) { /* 沒有後端 */ }
+
+      if (loaded && loaded.length) {
+        orders = loaded;
+        setMode(true);
+      } else {
+        orders = DEFAULT_ORDERS.map(o => ({ ...o }));
+        setMode(false);
+      }
+      routed = false;
+      hideCompare();
+      refresh();
+      fitAll();
+      loadHistory();
+    }
+
+    async function optimize() {
+      if (orders.length < 2) {
+        showError('請至少保留 2 個配送點！');
+        return;
+      }
+      const algo = document.getElementById('algo-select').value;
+      if (algo === 'brute_force' && orders.length > BRUTE_FORCE_LIMIT) {
+        showError(`暴力窮舉最多支援 ${BRUTE_FORCE_LIMIT} 個點，請刪除一些訂單`);
+        return;
+      }
+
+      const btn = document.getElementById('btn-optimize');
+      btn.disabled = true;
+      btn.textContent = '計算中…';
+
+      const before = totalDistance(orders);
+      let route, distance, timeMs;
+
+      const data = await callApi('/api/optimize', { orders, algorithm: algo });
+      if (data) {
+        route = data.route; distance = data.distance; timeMs = data.time_ms;
+        setMode(true);
+      } else {
+        const r = runAlgorithm(algo, orders);
+        route = r.route; distance = r.distance; timeMs = r.timeMs;
+        setMode(false);
+      }
+
+      orders = route;
+      routed = true;
+      refresh(before, distance, timeMs);
+      fitAll();
+      btn.disabled = false;
+      btn.textContent = '開始優化路徑';
+      loadHistory();
+    }
+
+    async function compareAll() {
+      if (orders.length < 2) {
+        showError('請至少保留 2 個配送點！');
+        return;
+      }
+      const btn = document.getElementById('btn-compare');
+      btn.disabled = true;
+      btn.textContent = '比較中…';
+
+      let results;
+      const data = await callApi('/api/compare', { orders });
+      if (data) {
+        results = data.results.map(r => r.skipped
+          ? { key: r.algorithm, label: r.label, skipped: true, reason: r.reason }
+          : { key: r.algorithm, label: r.label, distance: r.distance, timeMs: r.time_ms });
+        setMode(true);
+      } else {
+        results = Object.keys(ALGORITHMS).map(key => {
+          if (key === 'brute_force' && orders.length > BRUTE_FORCE_LIMIT) {
+            return { key, label: ALGORITHMS[key].label, skipped: true,
+                     reason: `點數超過 ${BRUTE_FORCE_LIMIT}，已略過` };
+          }
+          return runAlgorithm(key, orders);
+        });
+        setMode(false);
+      }
+
+      const valid = results.filter(r => !r.skipped);
+      const bestDist = Math.min(...valid.map(r => r.distance));
+
+      const body = document.getElementById('compare-body');
+      body.innerHTML = '';
+      results.forEach(r => {
+        const tr = document.createElement('tr');
+        if (r.skipped) {
+          tr.innerHTML = `<td>${r.label}</td><td class="skip" colspan="2">${r.reason}</td>`;
+        } else {
+          if (Math.abs(r.distance - bestDist) < 1e-9) tr.className = 'best';
+          tr.innerHTML = `<td>${r.label}</td><td>${r.distance.toFixed(3)}</td><td>${r.timeMs.toFixed(3)}</td>`;
+        }
+        body.appendChild(tr);
+      });
+
+      const greedy = results.find(r => r.key === 'greedy');
+      const note = document.getElementById('compare-note');
+      const gap = bestDist > 0 ? (greedy.distance - bestDist) / bestDist * 100 : 0;
+      note.textContent = `${orders.length} 個點｜貪婪比目前最短多 ${gap.toFixed(1)}%（綠色為最短）`;
+      document.getElementById('compare-box').style.display = 'block';
+
+      btn.disabled = false;
+      btn.textContent = '比較所有演算法';
+      loadHistory();
+    }
+
+    map.on('click', e => {
+      if (!document.getElementById('chk-add').checked) return;
+      nextId++;
+      orders.push({
+        id: nextId,
+        name: `訂單 #${nextId}`,
+        lat: e.latlng.lat,
+        lng: e.latlng.lng
+      });
+      routed = false;
+      hideCompare();
+      refresh();
+    });
+
+    document.getElementById('btn-optimize').addEventListener('click', optimize);
+    document.getElementById('btn-compare').addEventListener('click', compareAll);
+    document.getElementById('btn-reset').addEventListener('click', loadOrders);
+
+    loadOrders();
+  </script>
+</body>
+</html>
